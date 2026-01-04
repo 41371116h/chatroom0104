@@ -1,8 +1,9 @@
 import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
 import { getDatabase, Database } from 'firebase/database';
+import { getStorage, FirebaseStorage } from 'firebase/storage';
 
-// Firebase 設定從環境變數讀取
-const firebaseConfig = {
+// 建立 Firebase 設定的函數（確保在客戶端執行時才讀取環境變數）
+const getFirebaseConfig = () => ({
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
   authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
   databaseURL: process.env.NEXT_PUBLIC_FIREBASE_DATABASE_URL,
@@ -10,18 +11,27 @@ const firebaseConfig = {
   storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+});
+
+// 初始化 Firebase App
+const getFirebaseApp = (): FirebaseApp => {
+  if (getApps().length === 0) {
+    return initializeApp(getFirebaseConfig());
+  }
+  return getApp();
 };
 
-// 只在客戶端初始化 Firebase
-let app: FirebaseApp | undefined;
-let database: Database | undefined;
+// 取得 Database 實例
+const getFirebaseDatabase = (): Database => {
+  const app = getFirebaseApp();
+  return getDatabase(app);
+};
 
-if (typeof window !== 'undefined') {
-  // 初始化 Firebase（避免重複初始化）
-  app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
+// 取得 Storage 實例
+const getFirebaseStorage = (): FirebaseStorage => {
+  const app = getFirebaseApp();
+  return getStorage(app);
+};
 
-  // 取得 Realtime Database 實例
-  database = getDatabase(app);
-}
-
-export { app, database };
+// 匯出函數而非實例
+export { getFirebaseApp, getFirebaseDatabase, getFirebaseStorage };
