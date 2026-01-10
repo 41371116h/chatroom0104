@@ -2,11 +2,60 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { usePrivy } from '@privy-io/react-auth';
 import { getFirebaseDatabase } from '@/lib/firebase';
 import { ref, onValue, push, set, update, remove, get } from 'firebase/database';
 import { Room, Message, User, Friend } from '@/lib/types';
+import { toast, Toaster } from 'sonner';
+import {
+  AppBar,
+  Toolbar,
+  Typography,
+  Button,
+  Card,
+  CardContent,
+  CardActions,
+  Chip,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+  TextField,
+  Badge,
+  IconButton,
+  Avatar,
+  List,
+  ListItem,
+  ListItemText,
+  ListItemAvatar,
+  ListItemButton,
+  Checkbox,
+  Box,
+  Container,
+  Fade,
+  Zoom,
+  Paper,
+} from '@mui/material';
+import {
+  Chat as ChatIcon,
+  AddCircle as AddCircleIcon,
+  People as PeopleIcon,
+  Delete as DeleteIcon,
+  Edit as EditIcon,
+  Logout as LogoutIcon,
+  Person as PersonIcon,
+  Star as StarIcon,
+  Check as CheckIcon,
+  Close as CloseIcon,
+  GroupAdd as GroupAddIcon,
+  Brightness4 as DarkModeIcon,
+  Brightness7 as LightModeIcon,
+} from '@mui/icons-material';
+import { useThemeMode } from '@/components/ThemeRegistry';
 
 export default function RoomsPage() {
+  const { logout } = usePrivy();
+  const { mode, toggleTheme } = useThemeMode();
   const [userId, setUserId] = useState<string>('');
   const [username, setUsername] = useState<string>('');
   const [rooms, setRooms] = useState<Room[]>([]);
@@ -19,6 +68,10 @@ export default function RoomsPage() {
   const [editingRoomId, setEditingRoomId] = useState<string | null>(null);
   const [editRoomName, setEditRoomName] = useState('');
   const [roomDisplayNames, setRoomDisplayNames] = useState<{[roomId: string]: string}>({});
+  const [creatorDisplayNames, setCreatorDisplayNames] = useState<{[roomId: string]: string}>({});
+  const [showEditUsername, setShowEditUsername] = useState(false);
+  const [newUsername, setNewUsername] = useState('');
+  const [isUpdatingUsername, setIsUpdatingUsername] = useState(false);
   const router = useRouter();
 
   useEffect(() => {
@@ -65,8 +118,10 @@ export default function RoomsPage() {
         myRooms.sort((a, b) => (b.lastMessage?.timestamp || b.createdAt) - (a.lastMessage?.timestamp || a.createdAt));
         setRooms(myRooms);
 
-        // 處理一對一聊天室的顯示名稱
+        // 處理一對一聊天室的顯示名稱和建立者名稱
         const displayNames: {[roomId: string]: string} = {};
+        const creatorNames: {[roomId: string]: string} = {};
+
         for (const room of myRooms) {
           if (room.isOneOnOne && room.participants) {
             // 找出對方的用戶ID
@@ -80,8 +135,24 @@ export default function RoomsPage() {
               }
             }
           }
+
+          // 處理建立者名稱（如果 createdBy 是 userId 格式）
+          if (room.createdBy && room.createdBy.startsWith('did:privy:')) {
+            const creatorRef = ref(database, `users/${room.createdBy}`);
+            const creatorSnapshot = await get(creatorRef);
+            if (creatorSnapshot.exists()) {
+              const creator = creatorSnapshot.val() as User;
+              creatorNames[room.id] = creator.username;
+            } else {
+              creatorNames[room.id] = room.createdBy;
+            }
+          } else {
+            creatorNames[room.id] = room.createdBy;
+          }
         }
+
         setRoomDisplayNames(displayNames);
+        setCreatorDisplayNames(creatorNames);
 
         // 計算每個房間的未讀訊息數
         myRooms.forEach((room) => {
@@ -131,7 +202,7 @@ export default function RoomsPage() {
       await set(newRoomRef, {
         name: newRoomName.trim(),
         createdAt: Date.now(),
-        createdBy: userId,
+        createdBy: username,
         members: members,
         isOneOnOne: false,
       });
@@ -142,7 +213,7 @@ export default function RoomsPage() {
       router.push(`/chat/${newRoomRef.key}`);
     } catch (error) {
       console.error('建立聊天室失敗:', error);
-      alert('建立聊天室失敗，請稍後再試');
+      toast.error('建立聊天室失敗，請稍後再試');
     } finally {
       setIsCreating(false);
     }
@@ -169,7 +240,7 @@ export default function RoomsPage() {
 
   const handleStartEditRoom = (room: Room) => {
     if (room.createdBy !== username) {
-      alert('只有建立者可以修改聊天室名稱');
+      toast.warning('只有建立者可以修改聊天室名稱');
       return;
     }
     setEditingRoomId(room.id);
@@ -187,7 +258,7 @@ export default function RoomsPage() {
       setEditRoomName('');
     } catch (error) {
       console.error('更新聊天室名稱失敗:', error);
-      alert('更新失敗');
+      toast.error('更新失敗');
     }
   };
 
@@ -206,17 +277,96 @@ export default function RoomsPage() {
       // 刪除輸入狀態
       await remove(ref(database, `typing/${roomId}`));
 
-      alert('聊天室已刪除');
+      toast.success('聊天室已刪除');
     } catch (error) {
       console.error('刪除聊天室失敗:', error);
-      alert('刪除失敗，請稍後再試');
+      toast.error('刪除失敗，請稍後再試');
     }
   };
 
-  const handleLogout = () => {
-    sessionStorage.removeItem('userId');
-    sessionStorage.removeItem('username');
-    router.push('/');
+  const handleLogout = async () => {
+    try {
+      sessionStorage.removeItem('userId');
+      sessionStorage.removeItem('username');
+      await logout();
+      router.push('/');
+    } catch (error) {
+      console.error('登出失敗:', error);
+      // 即使 Privy logout 失敗，也清除 session 並跳轉
+      router.push('/');
+    }
+  };
+
+  const handleUpdateUsername = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newUsername.trim() || isUpdatingUsername) return;
+
+    if (newUsername.trim() === username) {
+      toast.info('新名稱與目前名稱相同');
+      return;
+    }
+
+    setIsUpdatingUsername(true);
+    try {
+      const database = getFirebaseDatabase();
+
+      // 檢查新用戶名是否已被使用
+      const usersRef = ref(database, 'users');
+      const snapshot = await get(usersRef);
+
+      if (snapshot.exists()) {
+        const users = snapshot.val();
+        const existingUser = (Object.values(users) as User[]).find(
+          (u: User) => u.username === newUsername.trim() && u.id !== userId
+        );
+
+        if (existingUser) {
+          toast.error('此用戶名稱已被使用，請選擇其他名稱');
+          setIsUpdatingUsername(false);
+          return;
+        }
+      }
+
+      // 更新用戶資料
+      const userRef = ref(database, `users/${userId}`);
+      await update(userRef, {
+        username: newUsername.trim(),
+      });
+
+      // 更新所有好友關係中的用戶名稱
+      const friendsSnapshot = await get(ref(database, 'friends'));
+      if (friendsSnapshot.exists()) {
+        const allFriends = friendsSnapshot.val();
+        const updates: any = {};
+
+        // 找出所有包含當前用戶的好友關係
+        Object.entries(allFriends).forEach(([friendOwnerId, friends]: [string, any]) => {
+          Object.entries(friends).forEach(([friendId, friendData]: [string, any]) => {
+            if (friendId === userId) {
+              // 更新別人的好友列表中我的名稱
+              updates[`friends/${friendOwnerId}/${userId}/username`] = newUsername.trim();
+            }
+          });
+        });
+
+        // 批次更新
+        if (Object.keys(updates).length > 0) {
+          await update(ref(database), updates);
+        }
+      }
+
+      // 更新 sessionStorage
+      sessionStorage.setItem('username', newUsername.trim());
+      setUsername(newUsername.trim());
+      setShowEditUsername(false);
+      setNewUsername('');
+      toast.success('用戶名稱已更新！');
+    } catch (error) {
+      console.error('更新用戶名稱失敗:', error);
+      toast.error('更新失敗，請稍後再試');
+    } finally {
+      setIsUpdatingUsername(false);
+    }
   };
 
   const navigateToFriends = () => {
@@ -248,245 +398,613 @@ export default function RoomsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100">
-      <header className="bg-indigo-600 text-white p-4 shadow-md">
-        <div className="max-w-4xl mx-auto flex justify-between items-center">
-          <h1 className="text-2xl font-bold">聊天室列表</h1>
-          <div className="flex items-center gap-4">
-            <button
+    <Box
+      sx={{
+        minHeight: '100vh',
+        position: 'relative',
+      }}
+    >
+      <AppBar
+        position="sticky"
+        color="default"
+        sx={{
+          boxShadow: '0 4px 20px rgba(0,0,0,0.15)',
+        }}
+      >
+        <Toolbar sx={{ maxWidth: 1200, width: '100%', mx: 'auto', px: { xs: 2, sm: 3 } }}>
+          <ChatIcon sx={{ mr: 2, fontSize: 32 }} />
+          <Typography variant="h5" component="h1" sx={{ flexGrow: 1, fontWeight: 'bold' }}>
+            聊天室列表
+          </Typography>
+
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+            <Button
+              variant="contained"
+              startIcon={<PeopleIcon />}
               onClick={navigateToFriends}
-              className="px-4 py-2 bg-green-600 hover:bg-green-700 rounded-lg text-sm transition-colors"
+              sx={{
+                bgcolor: 'success.main',
+                '&:hover': { bgcolor: 'success.dark' },
+                display: { xs: 'none', sm: 'flex' },
+              }}
             >
               好友列表
-            </button>
-            <span className="text-sm">
-              使用者：<span className="font-semibold">{username}</span>
-            </span>
-            <button
+            </Button>
+            <IconButton
+              color="inherit"
+              onClick={navigateToFriends}
+              sx={{ display: { xs: 'flex', sm: 'none' } }}
+            >
+              <PeopleIcon />
+            </IconButton>
+
+            <Box sx={{ display: { xs: 'none', md: 'flex' }, alignItems: 'center', gap: 1 }}>
+              <PersonIcon sx={{ fontSize: 20 }} />
+              <Typography variant="body2">
+                <strong>{username}</strong>
+              </Typography>
+              <Button
+                size="small"
+                onClick={() => {
+                  setShowEditUsername(true);
+                  setNewUsername(username);
+                }}
+                sx={{
+                  color: mode === 'dark' ? 'rgba(255,255,255,0.8)' : 'text.primary',
+                  '&:hover': { color: mode === 'dark' ? 'white' : 'primary.main' },
+                  textDecoration: 'underline',
+                  textTransform: 'none',
+                  minWidth: 'auto',
+                }}
+              >
+                修改名稱
+              </Button>
+            </Box>
+
+            <IconButton
+              onClick={toggleTheme}
+              color="inherit"
+              sx={{ mx: 1 }}
+            >
+              {mode === 'dark' ? <LightModeIcon /> : <DarkModeIcon />}
+            </IconButton>
+
+            <Button
+              variant="outlined"
+              color="error"
+              startIcon={<LogoutIcon />}
               onClick={handleLogout}
-              className="px-4 py-2 bg-indigo-700 hover:bg-indigo-800 rounded-lg text-sm transition-colors"
+              sx={{
+                display: { xs: 'none', sm: 'flex' },
+                borderColor: 'error.main',
+                color: 'error.main',
+                '&:hover': {
+                  borderColor: 'error.dark',
+                  bgcolor: 'error.main',
+                  color: 'white',
+                },
+              }}
             >
               登出
-            </button>
-          </div>
-        </div>
-      </header>
+            </Button>
+            <IconButton
+              color="inherit"
+              onClick={handleLogout}
+              sx={{ display: { xs: 'flex', sm: 'none' } }}
+            >
+              <LogoutIcon />
+            </IconButton>
+          </Box>
+        </Toolbar>
+      </AppBar>
 
-      <main className="max-w-4xl mx-auto p-6">
+      <Container maxWidth="lg" sx={{ py: 4, position: 'relative', zIndex: 1 }}>
         {/* 建立新聊天室按鈕 */}
-        <div className="bg-white rounded-xl shadow-lg p-6 mb-6">
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg transition-colors"
+        <Zoom in timeout={500}>
+          <Paper
+            elevation={8}
+            sx={{
+              p: 3,
+              mb: 3,
+              borderRadius: 3,
+            }}
           >
-            ➕ 建立新聊天室
-          </button>
-        </div>
+            <Button
+              fullWidth
+              variant="contained"
+              color="primary"
+              size="large"
+              startIcon={<AddCircleIcon />}
+              onClick={() => setShowCreateModal(true)}
+              sx={{
+                py: 1.5,
+                transition: 'all 0.3s ease',
+                fontWeight: 'bold',
+                fontSize: '1.1rem',
+              }}
+            >
+              建立新聊天室
+            </Button>
+          </Paper>
+        </Zoom>
 
         {/* 聊天室列表 */}
-        <div className="bg-white rounded-xl shadow-lg p-6">
-          <h2 className="text-xl font-bold text-gray-800 mb-4">
-            現有聊天室 ({rooms.length})
-          </h2>
+        <Fade in timeout={800}>
+          <Paper
+            elevation={8}
+            sx={{
+              p: 4,
+              borderRadius: 3,
+            }}
+          >
+            <Box sx={{ display: 'flex', alignItems: 'center', mb: 3, gap: 1 }}>
+              <ChatIcon sx={{ color: '#0ea5e9', fontSize: 28 }} />
+              <Typography variant="h5" sx={{ fontWeight: 'bold', color: 'text.primary' }}>
+                現有聊天室
+              </Typography>
+              <Chip
+                label={rooms.length}
+                size="small"
+                color="primary"
+                sx={{
+                  fontWeight: 'bold',
+                }}
+              />
+            </Box>
 
-          {rooms.length === 0 ? (
-            <div className="text-center py-12">
-              <p className="text-gray-500 mb-2">目前沒有聊天室</p>
-              <p className="text-sm text-gray-400">建立一個新的聊天室開始聊天吧！</p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {rooms.map((room) => {
-                const unreadCount = unreadCounts[room.id] || 0;
-                const isCreator = room.createdBy === username || room.createdBy === userId;
-                const isOneOnOne = room.isOneOnOne;
-                const displayName = isOneOnOne && roomDisplayNames[room.id]
-                  ? roomDisplayNames[room.id]
-                  : room.name;
+            {rooms.length === 0 ? (
+              <Box sx={{ textAlign: 'center', py: 8 }}>
+                <ChatIcon sx={{ fontSize: 80, color: 'text.disabled', mb: 2, opacity: 0.3 }} />
+                <Typography variant="h6" color="text.secondary" gutterBottom>
+                  目前沒有聊天室
+                </Typography>
+                <Typography variant="body2" color="text.disabled">
+                  建立一個新的聊天室開始聊天吧！
+                </Typography>
+              </Box>
+            ) : (
+              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                {rooms.map((room, index) => {
+                  const unreadCount = unreadCounts[room.id] || 0;
+                  const isCreator = room.createdBy === username || room.createdBy === userId;
+                  const isOneOnOne = room.isOneOnOne;
+                  const displayName = isOneOnOne && roomDisplayNames[room.id]
+                    ? roomDisplayNames[room.id]
+                    : room.name;
 
-                return (
-                  <div
-                    key={room.id}
-                    className={`p-4 border rounded-lg transition-colors ${
-                      unreadCount > 0
-                        ? 'border-indigo-400 bg-indigo-50'
-                        : 'border-gray-200 hover:bg-gray-50'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between">
-                      <div className="flex-1">
-                        {editingRoomId === room.id && !isOneOnOne ? (
-                          <div className="flex gap-2 mb-2">
-                            <input
-                              type="text"
-                              value={editRoomName}
-                              onChange={(e) => setEditRoomName(e.target.value)}
-                              className="flex-1 px-2 py-1 border rounded text-gray-800"
-                              autoFocus
-                            />
-                            <button
-                              onClick={() => handleSaveRoomName(room.id)}
-                              className="px-3 py-1 bg-green-500 text-white text-sm rounded"
-                            >
-                              儲存
-                            </button>
-                            <button
-                              onClick={() => setEditingRoomId(null)}
-                              className="px-3 py-1 bg-gray-500 text-white text-sm rounded"
-                            >
-                              取消
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-2">
-                            <h3 className={`text-lg ${unreadCount > 0 ? 'font-bold' : 'font-semibold'} text-gray-800`}>
-                              {displayName}
-                              {isCreator && !isOneOnOne && <span className="ml-2 text-yellow-500">👑</span>}
-                            </h3>
-                            {unreadCount > 0 && (
-                              <span className="px-2 py-1 bg-red-500 text-white text-xs rounded-full">
-                                {unreadCount}
-                              </span>
-                            )}
-                          </div>
-                        )}
-
-                        <p className="text-sm text-gray-500 mt-1">
-                          建立者：{room.createdBy} • {formatTime(room.createdAt)}
-                        </p>
-
-                        {room.lastMessage && (
-                          <p className={`text-sm mt-2 ${unreadCount > 0 ? 'font-semibold text-gray-800' : 'text-gray-600'}`}>
-                            {room.lastMessage.username}: {room.lastMessage.text}
-                            <span className="text-gray-400 ml-2 text-xs">
-                              {formatTime(room.lastMessage.timestamp)}
-                            </span>
-                          </p>
-                        )}
-
-                        {room.members && (
-                          <p className="text-xs text-gray-400 mt-1">
-                            成員：{Object.keys(room.members).length} 人
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="flex gap-2">
-                        {isCreator && editingRoomId !== room.id && !isOneOnOne && (
-                          <button
-                            onClick={() => handleStartEditRoom(room)}
-                            className="px-3 py-1 text-xs text-gray-600 hover:text-indigo-600 underline"
-                          >
-                            重新命名
-                          </button>
-                        )}
-                        <button
-                          onClick={() => handleDeleteRoom(room.id, displayName)}
-                          className="px-4 py-2 bg-red-500 hover:bg-red-600 text-white font-semibold rounded-lg transition-colors"
-                        >
-                          刪除
-                        </button>
-                        <button
-                          onClick={() => handleJoinRoom(room.id)}
-                          className="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg transition-colors"
-                        >
-                          進入
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </main>
-
-      {/* 建立聊天室 Modal */}
-      {showCreateModal && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6">
-            <h2 className="text-2xl font-bold text-gray-800 mb-4">建立新聊天室</h2>
-
-            <form onSubmit={handleCreateRoom} className="space-y-4">
-              {/* 聊天室名稱 */}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  聊天室名稱
-                </label>
-                <input
-                  type="text"
-                  value={newRoomName}
-                  onChange={(e) => setNewRoomName(e.target.value)}
-                  placeholder="輸入聊天室名稱..."
-                  className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none text-gray-800"
-                  maxLength={30}
-                  disabled={isCreating}
-                  required
-                />
-              </div>
-
-              {/* 邀請好友 */}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  邀請好友（可選）
-                </label>
-                {friends.length === 0 ? (
-                  <p className="text-sm text-gray-500 italic">目前沒有好友</p>
-                ) : (
-                  <div className="max-h-48 overflow-y-auto border border-gray-200 rounded-lg p-2 space-y-2">
-                    {friends.map((friend) => (
-                      <label
-                        key={friend.userId}
-                        className="flex items-center gap-3 p-2 hover:bg-gray-50 rounded cursor-pointer"
+                  return (
+                    <Zoom in key={room.id} style={{ transitionDelay: `${index * 50}ms` }}>
+                      <Card
+                        elevation={unreadCount > 0 ? 12 : 3}
+                        sx={{
+                          borderRadius: 2,
+                          border: unreadCount > 0 ? '2px solid' : '1px solid',
+                          borderColor: unreadCount > 0 ? 'primary.main' : 'divider',
+                          bgcolor: unreadCount > 0 ? 'action.selected' : 'background.paper',
+                          transition: 'all 0.3s ease',
+                          '&:hover': {
+                            transform: 'translateY(-4px)',
+                            boxShadow: '0 12px 24px rgba(0,0,0,0.15)',
+                          },
+                        }}
                       >
-                        <input
-                          type="checkbox"
-                          checked={selectedFriends.includes(friend.userId)}
-                          onChange={() => toggleFriendSelection(friend.userId)}
-                          className="w-4 h-4 text-indigo-600 rounded focus:ring-indigo-500"
-                          disabled={isCreating}
-                        />
-                        <span className="text-gray-800">{friend.username}</span>
-                      </label>
-                    ))}
-                  </div>
-                )}
-              </div>
+                        <CardContent sx={{ pb: 1 }}>
+                          {editingRoomId === room.id && !isOneOnOne ? (
+                            <Box sx={{ display: 'flex', gap: 1, mb: 2 }}>
+                              <TextField
+                                fullWidth
+                                size="small"
+                                value={editRoomName}
+                                onChange={(e) => setEditRoomName(e.target.value)}
+                                autoFocus
+                              />
+                              <IconButton
+                                size="small"
+                                color="success"
+                                onClick={() => handleSaveRoomName(room.id)}
+                              >
+                                <CheckIcon />
+                              </IconButton>
+                              <IconButton
+                                size="small"
+                                color="default"
+                                onClick={() => setEditingRoomId(null)}
+                              >
+                                <CloseIcon />
+                              </IconButton>
+                            </Box>
+                          ) : (
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+                              <Avatar
+                                sx={{
+                                  bgcolor: isOneOnOne ? '#4caf50' : 'linear-gradient(135deg, #0ea5e9 0%, #06b6d4 100%)',
+                                  background: isOneOnOne ? '#4caf50' : 'linear-gradient(135deg, #0ea5e9 0%, #06b6d4 100%)',
+                                  width: 40,
+                                  height: 40,
+                                }}
+                              >
+                                {isOneOnOne ? <PersonIcon /> : <ChatIcon />}
+                              </Avatar>
+                              <Box sx={{ flex: 1 }}>
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                  <Typography
+                                    variant="h6"
+                                    sx={{
+                                      fontWeight: unreadCount > 0 ? 'bold' : 600,
+                                      fontSize: '1.1rem',
+                                    }}
+                                  >
+                                    {displayName}
+                                  </Typography>
+                                  {isCreator && !isOneOnOne && (
+                                    <StarIcon sx={{ color: '#ffc107', fontSize: 20 }} />
+                                  )}
+                                  {unreadCount > 0 && (
+                                    <Badge
+                                      badgeContent={unreadCount}
+                                      color="error"
+                                      max={99}
+                                      sx={{
+                                        '& .MuiBadge-badge': {
+                                          fontSize: '0.75rem',
+                                          fontWeight: 'bold',
+                                        },
+                                      }}
+                                    />
+                                  )}
+                                </Box>
+                              </Box>
+                            </Box>
+                          )}
 
-              {/* 已選擇的好友數量 */}
-              {selectedFriends.length > 0 && (
-                <p className="text-sm text-gray-600">
-                  已選擇 {selectedFriends.length} 位好友
-                </p>
-              )}
+                          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+                            建立者：{creatorDisplayNames[room.id] || room.createdBy} • {formatTime(room.createdAt)}
+                          </Typography>
 
-              {/* 按鈕 */}
-              <div className="flex gap-3 mt-6">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowCreateModal(false);
-                    setNewRoomName('');
-                    setSelectedFriends([]);
+                          {room.lastMessage && (
+                            <Box
+                              sx={{
+                                mt: 1.5,
+                                p: 1.5,
+                                bgcolor: unreadCount > 0 ? 'action.hover' : 'action.hover',
+                                borderRadius: 1,
+                                borderLeft: unreadCount > 0 ? '3px solid' : '3px solid transparent',
+                                borderLeftColor: unreadCount > 0 ? 'primary.main' : 'transparent',
+                              }}
+                            >
+                              <Typography
+                                variant="body2"
+                                sx={{
+                                  fontWeight: unreadCount > 0 ? 600 : 400,
+                                  color: unreadCount > 0 ? 'text.primary' : 'text.secondary',
+                                }}
+                              >
+                                <strong>{room.lastMessage.username}:</strong> {room.lastMessage.text}
+                              </Typography>
+                              <Typography variant="caption" color="text.disabled" sx={{ mt: 0.5, display: 'block' }}>
+                                {formatTime(room.lastMessage.timestamp)}
+                              </Typography>
+                            </Box>
+                          )}
+
+                          {room.members && (
+                            <Chip
+                              size="small"
+                              icon={<PeopleIcon />}
+                              label={`${Object.keys(room.members).length} 人`}
+                              sx={{ mt: 1, fontSize: '0.75rem' }}
+                              variant="outlined"
+                            />
+                          )}
+                        </CardContent>
+
+                        <CardActions sx={{ justifyContent: 'flex-end', gap: 1, px: 2, pb: 2 }}>
+                          {isCreator && editingRoomId !== room.id && !isOneOnOne && (
+                            <Button
+                              size="medium"
+                              startIcon={<EditIcon />}
+                              onClick={() => handleStartEditRoom(room)}
+                              sx={{ textTransform: 'none' }}
+                            >
+                              重新命名
+                            </Button>
+                          )}
+                          <Button
+                            variant="outlined"
+                            color="error"
+                            size="medium"
+                            startIcon={<DeleteIcon />}
+                            onClick={() => handleDeleteRoom(room.id, displayName)}
+                            sx={{ px: 2, py: 1 }}
+                          >
+                            刪除
+                          </Button>
+                          <Button
+                            variant="contained"
+                            color="primary"
+                            size="medium"
+                            startIcon={<ChatIcon />}
+                            onClick={() => handleJoinRoom(room.id)}
+                            sx={{ px: 2, py: 1 }}
+                          >
+                            進入
+                          </Button>
+                        </CardActions>
+                      </Card>
+                    </Zoom>
+                  );
+                })}
+              </Box>
+            )}
+          </Paper>
+        </Fade>
+      </Container>
+
+      {/* 更改使用者名稱 Dialog */}
+      <Dialog
+        open={showEditUsername}
+        onClose={() => {
+          if (!isUpdatingUsername) {
+            setShowEditUsername(false);
+            setNewUsername('');
+          }
+        }}
+        maxWidth="sm"
+        fullWidth
+        PaperProps={{
+          sx: {
+            borderRadius: 3,
+            boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
+          },
+        }}
+      >
+        <DialogTitle sx={{ pb: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
+          <PersonIcon sx={{ color: '#0ea5e9' }} />
+          <Typography variant="h6" component="span" sx={{ fontWeight: 'bold' }}>
+            更改使用者名稱
+          </Typography>
+        </DialogTitle>
+        <form onSubmit={handleUpdateUsername}>
+          <DialogContent sx={{ pt: 2 }}>
+            <Box sx={{ mb: 3 }}>
+              <Typography variant="subtitle2" color="text.secondary" sx={{ mb: 1 }}>
+                目前名稱
+              </Typography>
+              <TextField
+                fullWidth
+                value={username}
+                disabled
+                sx={{
+                  '& .MuiInputBase-root': {
+                    bgcolor: 'rgba(0,0,0,0.05)',
+                  },
+                }}
+              />
+            </Box>
+
+            <Box>
+              <Typography variant="subtitle2" color="text.secondary" sx={{ mb: 1 }}>
+                新名稱
+              </Typography>
+              <TextField
+                fullWidth
+                value={newUsername}
+                onChange={(e) => setNewUsername(e.target.value)}
+                placeholder="輸入新的使用者名稱..."
+                disabled={isUpdatingUsername}
+                required
+                inputProps={{
+                  minLength: 2,
+                  maxLength: 20,
+                }}
+                sx={{
+                  '& .MuiOutlinedInput-root': {
+                    '&.Mui-focused fieldset': {
+                      borderColor: '#0ea5e9',
+                      borderWidth: 2,
+                    },
+                  },
+                }}
+              />
+            </Box>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
+            <Button
+              onClick={() => {
+                setShowEditUsername(false);
+                setNewUsername('');
+              }}
+              disabled={isUpdatingUsername}
+              variant="outlined"
+              sx={{ flex: 1 }}
+            >
+              取消
+            </Button>
+            <Button
+              type="submit"
+              disabled={!newUsername.trim() || isUpdatingUsername || newUsername.trim() === username}
+              variant="contained"
+              sx={{
+                flex: 1,
+                background: '#f8f9fa',
+                '&:hover': {
+                  background: 'linear-gradient(135deg, #0284c7 0%, #0891b2 100%)',
+                },
+                '&.Mui-disabled': {
+                  background: 'rgba(0,0,0,0.12)',
+                },
+              }}
+            >
+              {isUpdatingUsername ? '更新中...' : '確認更新'}
+            </Button>
+          </DialogActions>
+        </form>
+      </Dialog>
+
+      {/* 建立聊天室 Dialog */}
+      <Dialog
+        open={showCreateModal}
+        onClose={() => {
+          if (!isCreating) {
+            setShowCreateModal(false);
+            setNewRoomName('');
+            setSelectedFriends([]);
+          }
+        }}
+        maxWidth="sm"
+        fullWidth
+        PaperProps={{
+          sx: {
+            borderRadius: 3,
+            boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
+          },
+        }}
+      >
+        <DialogTitle sx={{ pb: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
+          <GroupAddIcon sx={{ color: '#0ea5e9' }} />
+          <Typography variant="h6" component="span" sx={{ fontWeight: 'bold' }}>
+            建立新聊天室
+          </Typography>
+        </DialogTitle>
+        <form onSubmit={handleCreateRoom}>
+          <DialogContent sx={{ pt: 2 }}>
+            <Box sx={{ mb: 3 }}>
+              <Typography variant="subtitle2" color="text.secondary" sx={{ mb: 1 }}>
+                聊天室名稱
+              </Typography>
+              <TextField
+                fullWidth
+                value={newRoomName}
+                onChange={(e) => setNewRoomName(e.target.value)}
+                placeholder="輸入聊天室名稱..."
+                disabled={isCreating}
+                required
+                inputProps={{
+                  maxLength: 30,
+                }}
+                sx={{
+                  '& .MuiOutlinedInput-root': {
+                    '&.Mui-focused fieldset': {
+                      borderColor: '#0ea5e9',
+                      borderWidth: 2,
+                    },
+                  },
+                }}
+              />
+            </Box>
+
+            <Box>
+              <Typography variant="subtitle2" color="text.secondary" sx={{ mb: 1, display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                <PeopleIcon sx={{ fontSize: 18 }} />
+                邀請好友（可選）
+              </Typography>
+              {friends.length === 0 ? (
+                <Typography variant="body2" color="text.disabled" sx={{ fontStyle: 'italic', py: 2 }}>
+                  目前沒有好友
+                </Typography>
+              ) : (
+                <Paper
+                  variant="outlined"
+                  sx={{
+                    maxHeight: 240,
+                    overflow: 'auto',
+                    borderRadius: 2,
                   }}
-                  className="flex-1 px-6 py-3 bg-gray-400 hover:bg-gray-500 text-white font-semibold rounded-lg transition-colors"
-                  disabled={isCreating}
                 >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  disabled={!newRoomName.trim() || isCreating}
-                  className="flex-1 px-6 py-3 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-colors"
-                >
-                  {isCreating ? '建立中...' : '建立'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-    </div>
+                  <List sx={{ py: 0 }}>
+                    {friends.map((friend, index) => (
+                      <ListItem
+                        key={friend.userId}
+                        disablePadding
+                        divider={index < friends.length - 1}
+                      >
+                        <ListItemButton
+                          onClick={() => toggleFriendSelection(friend.userId)}
+                          disabled={isCreating}
+                          sx={{
+                            '&:hover': {
+                              bgcolor: 'rgba(102, 126, 234, 0.08)',
+                            },
+                          }}
+                        >
+                          <Checkbox
+                            checked={selectedFriends.includes(friend.userId)}
+                            disabled={isCreating}
+                            sx={{
+                              color: '#0ea5e9',
+                              '&.Mui-checked': {
+                                color: '#0ea5e9',
+                              },
+                            }}
+                          />
+                          <ListItemAvatar>
+                            <Avatar sx={{ bgcolor: '#4caf50', width: 32, height: 32 }}>
+                              <PersonIcon sx={{ fontSize: 20 }} />
+                            </Avatar>
+                          </ListItemAvatar>
+                          <ListItemText
+                            primary={friend.username}
+                            primaryTypographyProps={{
+                              fontWeight: selectedFriends.includes(friend.userId) ? 600 : 400,
+                            }}
+                          />
+                        </ListItemButton>
+                      </ListItem>
+                    ))}
+                  </List>
+                </Paper>
+              )}
+            </Box>
+
+            {selectedFriends.length > 0 && (
+              <Box sx={{ mt: 2 }}>
+                <Chip
+                  icon={<PeopleIcon />}
+                  label={`已選擇 ${selectedFriends.length} 位好友`}
+                  color="primary"
+                  sx={{
+                    background: '#f8f9fa',
+                    color: 'white',
+                  }}
+                />
+              </Box>
+            )}
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
+            <Button
+              onClick={() => {
+                setShowCreateModal(false);
+                setNewRoomName('');
+                setSelectedFriends([]);
+              }}
+              disabled={isCreating}
+              variant="outlined"
+              sx={{ flex: 1 }}
+            >
+              取消
+            </Button>
+            <Button
+              type="submit"
+              disabled={!newRoomName.trim() || isCreating}
+              variant="contained"
+              sx={{
+                flex: 1,
+                background: '#f8f9fa',
+                '&:hover': {
+                  background: 'linear-gradient(135deg, #0284c7 0%, #0891b2 100%)',
+                },
+                '&.Mui-disabled': {
+                  background: 'rgba(0,0,0,0.12)',
+                },
+              }}
+            >
+              {isCreating ? '建立中...' : '建立'}
+            </Button>
+          </DialogActions>
+        </form>
+      </Dialog>
+
+      <Toaster position="top-center" richColors />
+    </Box>
   );
 }

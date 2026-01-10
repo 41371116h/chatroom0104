@@ -4,6 +4,9 @@ import { useState, useEffect, useRef } from 'react';
 import { getFirebaseDatabase } from '@/lib/firebase';
 import { ref, push, set, onValue, remove } from 'firebase/database';
 import { TypingStatus } from '@/lib/types';
+import { TextField, Button, Box, Typography } from '@mui/material';
+import { Send as SendIcon } from '@mui/icons-material';
+import { toast } from 'sonner';
 
 interface MessageInputProps {
   username: string;
@@ -61,7 +64,7 @@ export default function MessageInput({ username, roomId }: MessageInputProps) {
     }, 3000);
   };
 
-  const handleMessageChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+  const handleMessageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setMessage(e.target.value);
     if (e.target.value.trim()) {
       updateTypingStatus();
@@ -69,7 +72,7 @@ export default function MessageInput({ username, roomId }: MessageInputProps) {
   };
 
   // 處理圖片貼上
-  const handlePaste = async (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+  const handlePaste = async (e: React.ClipboardEvent<HTMLDivElement>) => {
     const items = e.clipboardData?.items;
     if (!items) return;
 
@@ -89,7 +92,7 @@ export default function MessageInput({ username, roomId }: MessageInputProps) {
   const handleImageFile = async (file: File) => {
     // 檢查檔案大小 (2MB)
     if (file.size > 2 * 1024 * 1024) {
-      alert('圖片大小不能超過 2MB');
+      toast.error('圖片大小不能超過 2MB');
       return;
     }
 
@@ -103,13 +106,13 @@ export default function MessageInput({ username, roomId }: MessageInputProps) {
         await sendMessage(base64Image);
       };
       reader.onerror = () => {
-        alert('圖片讀取失敗');
+        toast.error('圖片讀取失敗');
         setIsSending(false);
       };
       reader.readAsDataURL(file);
     } catch (error) {
       console.error('處理圖片失敗:', error);
-      alert('處理圖片失敗，請稍後再試');
+      toast.error('處理圖片失敗，請稍後再試');
       setIsSending(false);
     }
   };
@@ -160,53 +163,81 @@ export default function MessageInput({ username, roomId }: MessageInputProps) {
       setMessage('');
     } catch (error) {
       console.error('發送訊息失敗:', error);
-      alert('發送訊息失敗，請稍後再試');
+      toast.error('發送訊息失敗，請稍後再試');
     } finally {
       setIsSending(false);
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     // Ctrl/Cmd + Enter 發送訊息
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-      handleSubmit(e);
+      e.preventDefault();
+      handleSubmit(e as any);
     }
   };
 
   return (
-    <div>
+    <Box>
       {/* 正在輸入中提示 */}
       {typingUsers.length > 0 && (
-        <div className="text-sm text-gray-500 mb-2 px-2 animate-pulse">
+        <Typography
+          variant="body2"
+          color="text.secondary"
+          sx={{
+            mb: 1,
+            px: 1,
+            animation: 'pulse 1.5s ease-in-out infinite',
+            '@keyframes pulse': {
+              '0%, 100%': { opacity: 1 },
+              '50%': { opacity: 0.5 },
+            },
+          }}
+        >
           {typingUsers.join(', ')} 正在輸入中...
-        </div>
+        </Typography>
       )}
 
-      <form onSubmit={handleSubmit} className="flex gap-2">
-        <textarea
-          ref={textareaRef}
+      <Box component="form" onSubmit={handleSubmit} sx={{ display: 'flex', gap: 1.5 }}>
+        <TextField
+          inputRef={textareaRef}
           value={message}
           onChange={handleMessageChange}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           placeholder="輸入訊息... (可直接貼上圖片 / Ctrl+Enter 發送)"
-          className="flex-1 px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none resize-none text-gray-800"
-          rows={1}
-          maxLength={500}
+          multiline
+          maxRows={4}
+          fullWidth
           disabled={isSending}
+          inputProps={{
+            maxLength: 500,
+          }}
+          sx={{
+            '& .MuiOutlinedInput-root': {
+              borderRadius: 2,
+            },
+          }}
         />
-        <button
+        <Button
           type="submit"
+          variant="contained"
+          color="primary"
           disabled={!message.trim() || isSending}
-          className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition-colors duration-200"
+          endIcon={<SendIcon />}
+          sx={{
+            minWidth: 100,
+            borderRadius: 2,
+            fontWeight: 600,
+          }}
         >
-          {isSending ? '發送中...' : '發送'}
-        </button>
-      </form>
+          {isSending ? '發送中' : '發送'}
+        </Button>
+      </Box>
 
-      <p className="text-xs text-gray-400 mt-2 px-2">
+      <Typography variant="caption" color="text.secondary" sx={{ mt: 1, px: 1, display: 'block' }}>
         提示：可以直接 Ctrl+V 貼上圖片
-      </p>
-    </div>
+      </Typography>
+    </Box>
   );
 }

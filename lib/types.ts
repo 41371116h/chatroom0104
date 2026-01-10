@@ -46,3 +46,14 @@ export interface Friend {
   username: string; // 好友的用戶名稱
   addedAt: number; // 加為好友的時間
 }
+
+// 好友邀請
+export interface FriendRequest {
+  id: string; // 邀請ID
+  fromUserId: string; // 發送者的用戶 ID
+  fromUsername: string; // 發送者的用戶名稱
+  toUserId: string; // 接收者的用戶 ID
+  toUsername: string; // 接收者的用戶名稱
+  status: 'pending' | 'accepted' | 'rejected'; // 邀請狀態
+  createdAt: number; // 發送時間
+}
